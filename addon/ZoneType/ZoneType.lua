@@ -131,15 +131,35 @@ local LISTS = {
     volcanic = {},
 }
 
--- PLACES[normalized name] = { name = "Display Name", types = { key = true, ... } }
+-- The new raids (opened Dec 9). Their wings aren't in the game files (the
+-- types look to be set on Blizzard's server), so these come from boss guides
+-- and show as unconfirmed ("Snowy?") until someone checks a biome item's
+-- tooltip in-game. Keys are the wing (subzone) names shown inside the raid.
+local UNCONFIRMED = {
+    ["The Rootspire"]  = { "forest" },            -- Hyjal Summit: Bandalar (Warcraft Tavern)
+    ["Southern Peaks"] = { "snowy" },             -- Hyjal Summit: Anara Chillwind's wing
+    ["The Undergrove"] = { "swamp", "haunted" },  -- Hyjal Summit: guides disagree (swamp vs "undead wing")
+}
+
+-- PLACES[normalized name] = { name = "Display Name", types = { key = true, ... },
+--                              guess = { key = true } for unconfirmed types }
 local PLACES = {}
-for key, names in pairs(LISTS) do
-    for _, name in ipairs(names) do
-        local n = Normalize(name)
-        local p = PLACES[n]
-        if not p then p = { name = name, types = {} }; PLACES[n] = p end
-        p.types[key] = true
+local function AddPlace(name, key, unconfirmed)
+    local n = Normalize(name)
+    local p = PLACES[n]
+    if not p then p = { name = name, types = {}, guess = {} }; PLACES[n] = p end
+    if unconfirmed then
+        if not p.types[key] then p.guess[key] = true end
+    else
+        p.guess[key] = nil -- the game files win over a guess
     end
+    p.types[key] = true
+end
+for key, names in pairs(LISTS) do
+    for _, name in ipairs(names) do AddPlace(name, key) end
+end
+for name, keys in pairs(UNCONFIRMED) do
+    for _, key in ipairs(keys) do AddPlace(name, key, true) end
 end
 
 -- Sorted list of type keys for a set like { desert = true, waste = true }
@@ -150,13 +170,18 @@ local function SortedKeys(set)
     return out
 end
 
-local function TypeText(set)
-    local parts = {}
+-- guess = types that are only unconfirmed; they get a "?" and a note
+local function TypeText(set, guess)
+    local parts, anyGuess = {}, false
     for _, k in ipairs(SortedKeys(set)) do
         local t = TYPE_BY_KEY[k]
-        parts[#parts + 1] = "|c" .. t.color .. t.label .. "|r"
+        local mark = ""
+        if guess and guess[k] then mark = "?"; anyGuess = true end
+        parts[#parts + 1] = "|c" .. t.color .. t.label .. mark .. "|r"
     end
-    return table.concat(parts, ", ")
+    local text = table.concat(parts, ", ")
+    if anyGuess then text = text .. "  |cff888888(? = unconfirmed)|r" end
+    return text
 end
 
 -- Everything the game says about where we are. Inside an instance the
@@ -190,13 +215,21 @@ local function Lookup(names)
     return matches
 end
 
--- Union of every matched place's types
+-- Union of every matched place's types. Second result: the types that only
+-- come from unconfirmed entries (confirmed anywhere = confirmed).
 local function CombinedTypes(matches)
-    local set = {}
+    local set, sure = {}, {}
     for _, m in ipairs(matches) do
-        for k in pairs(m.place.types) do set[k] = true end
+        for k in pairs(m.place.types) do
+            set[k] = true
+            if not m.place.guess[k] then sure[k] = true end
+        end
     end
-    return set
+    local guess = {}
+    for k in pairs(set) do
+        if not sure[k] then guess[k] = true end
+    end
+    return set, guess
 end
 
 ---------------------------------------------------------------------------
@@ -217,13 +250,18 @@ local function Report(auto)
     lastSignature = sig
 
     if #matches == 0 then
-        Print(here .. ": no area type known. (Volcanic has no zone list in the game files yet.)")
+        if names.instance then
+            -- e.g. a part of the new raids nobody has mapped yet
+            Print(here .. ": no area type known for this part yet. If a biome item's bonus is active here, run /zt where and report it.")
+        else
+            Print(here .. ": no area type known. (Volcanic has no zone list in the game files yet.)")
+        end
         return
     end
 
     if #matches == 1 then
         local m = matches[1]
-        Print(m.place.name .. ": " .. TypeText(m.place.types))
+        Print(m.place.name .. ": " .. TypeText(m.place.types, m.place.guess))
         return
     end
 
@@ -232,6 +270,7 @@ local function Report(auto)
     -- (Lookup finds the zone before the subzone, so walk it backwards.)
     local placeNames = {}
     for i = #matches, 1, -1 do placeNames[#placeNames + 1] = matches[i].place.name end
+    -- CombinedTypes returns set, guess: exactly TypeText's two arguments
     Print(table.concat(placeNames, ", ") .. ": " .. TypeText(CombinedTypes(matches)))
 end
 
@@ -249,7 +288,13 @@ local function ListType(query)
         Print("Type /zt list <type>, e.g. /zt list desert")
         return
     end
-    local list = LISTS[found.key]
+    local list = {}
+    for _, name in ipairs(LISTS[found.key]) do list[#list + 1] = name end
+    for name, keys in pairs(UNCONFIRMED) do
+        for _, k in ipairs(keys) do
+            if k == found.key then list[#list + 1] = name .. "? (unconfirmed)" end
+        end
+    end
     if #list == 0 then
         Print("|c" .. found.color .. found.label .. "|r: the game files don't list any places for this yet.")
         return
@@ -271,7 +316,7 @@ local function Where()
     local matches = Lookup(n)
     if #matches == 0 then Print("  matched: nothing") end
     for _, m in ipairs(matches) do
-        Print("  matched " .. m.place.name .. " (from " .. m.source .. "): " .. TypeText(m.place.types))
+        Print("  matched " .. m.place.name .. " (from " .. m.source .. "): " .. TypeText(m.place.types, m.place.guess))
     end
 end
 
@@ -437,11 +482,12 @@ local function SetFlashOffset(x, y)
     flashFrame:SetPoint("CENTER", UIParent, "CENTER", x, y)
 end
 
-local function FlashLine(set)
+local function FlashLine(set, guess)
     local parts = {}
     for _, f in ipairs(FLASH) do
         if set[f.key] and IsTracked(f.key) then
-            parts[#parts + 1] = "|c" .. f.color .. f.label .. "|r"
+            local mark = (guess and guess[f.key]) and "?" or "" -- unconfirmed (new raids)
+            parts[#parts + 1] = "|c" .. f.color .. f.label .. mark .. "|r"
         end
     end
     -- Places often have several (Tirisfal is Grassland, Wasteland and Haunted),
@@ -460,9 +506,9 @@ local function SampleSet()
 end
 
 -- set = area types like { forest = true, desert = true }. Returns true if shown.
-local function ShowFlash(set, force)
+local function ShowFlash(set, force, guess)
     if unlocked then return false end -- don't fight the player while they move it
-    local text, count = FlashLine(set)
+    local text, count = FlashLine(set, guess)
     if count == 0 then
         if not force then return false end
         text = "|cff888888(no area types ticked in settings)|r"
@@ -592,7 +638,7 @@ local lastFlashKey -- zone + shown types, so towns inside the same zone don't re
 local function CheckFlash()
     if not ZoneTypeDB or not ZoneTypeDB.flash then return end
     local names = GetLocationNames()
-    local set = CombinedTypes(Lookup(names))
+    local set, guess = CombinedTypes(Lookup(names))
     local zone = names.zone
     if IsSecret(zone) then zone = "?" end
     local key = tostring(zone)
@@ -601,7 +647,7 @@ local function CheckFlash()
     end
     if key == lastFlashKey then return end
     lastFlashKey = key
-    ShowFlash(set)
+    ShowFlash(set, nil, guess)
 end
 
 ---------------------------------------------------------------------------
@@ -899,6 +945,8 @@ local function RunTest()
         { names = { zone = "Un’Goro Crater" },                       want = { "swamp", "forest" } },
         { names = { zone = "Uldaman", instance = "Uldaman" },        want = { "desert", "city", "cave" } },
         { names = { zone = "Dun Morogh", subzone = "Coldridge Valley" }, want = { "forest", "mountain", "snowy" } },
+        { names = { zone = "Hyjal Summit", instance = "Hyjal Summit", subzone = "Southern Peaks" }, want = { "snowy" } },
+        { names = { zone = "Hyjal Summit", instance = "Hyjal Summit", subzone = "Undergrove" }, want = { "swamp", "haunted" } },
         { names = { zone = "Nowhere Special" },                      want = {} },
     }
     local failures = 0

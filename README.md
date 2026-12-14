@@ -17,6 +17,8 @@ A World of Warcraft: Forever addon that tells you which **area types** your curr
 
 The zone lists come from the area lists in the Forever 1.60.1 game files. **Volcanic** has no list in the game files yet, so ZoneType can't tell you about it.
 
+**New raids:** Hyjal Summit and the Barrow Deeps aren't in the game files' biome lists yet. ZoneType knows three Hyjal Summit wings from boss guides (The Rootspire, Southern Peaks, The Undergrove) and marks their types with a **?** until they're confirmed in-game. If you can confirm or correct one, open an issue with `/zt where` from that spot and which biome item's bonus was active.
+
 > Zone names are matched in English for now. On other game languages, `/zt` may say "no area type known".
 
 ## Install

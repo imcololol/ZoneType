@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.2.0
+
+- New: Hyjal Summit's wings. The Rootspire (Forest & Grassland), Southern Peaks (Snowy) and The Undergrove (Marsh & Swamp, Haunted). These aren't in the game files yet, so they come from boss guides and show with a **?** (for example "Snowy?") until they're confirmed in-game.
+- Inside a raid area ZoneType doesn't know yet, it now says so and asks for a `/zt where` report instead of mentioning Volcanic.
+- `/zt list <type>` includes the unconfirmed raid wings, marked "(unconfirmed)".
+
 ## v0.1.0
 
 First release.
